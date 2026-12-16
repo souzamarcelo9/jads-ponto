@@ -1,0 +1,40 @@
+rules_version = '2';
+
+// Arquivos por empresa. Claims: tenantId, role, employeeId.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function inTenant(t) { return request.auth != null && request.auth.token.tenantId == t; }
+    function isAdmin(t) { return inTenant(t) && request.auth.token.role == 'admin'; }
+    function isSelf(t, e) { return inTenant(t) && request.auth.token.employeeId == e; }
+
+    // Logo da marca (exibida na tela de login, por isso leitura pública).
+    match /tenants/{t}/brand/{file} {
+      allow read: if true;
+      allow write: if isAdmin(t)
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|svg\\+xml)');
+    }
+
+    // Holerites (PDF): RH envia, só o próprio colaborador e o RH leem.
+    match /tenants/{t}/payslips/{employeeId}/{file} {
+      allow read: if isAdmin(t) || isSelf(t, employeeId);
+      allow create: if isAdmin(t)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
+      allow delete: if isAdmin(t);
+    }
+
+    // Documentos de admissão (RG, comprovante, ASO...): colaborador e RH enviam.
+    match /tenants/{t}/admission/{employeeId}/{file} {
+      allow read: if isAdmin(t) || isSelf(t, employeeId);
+      allow create: if (isAdmin(t) || isSelf(t, employeeId))
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/(png|jpeg|webp)');
+      allow delete: if isAdmin(t);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

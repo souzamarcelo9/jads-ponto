@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "jads-ponto-prod",
+    "dev": "jads-ponto-dev"
+  }
+}

@@ -1,0 +1,163 @@
+rules_version = '2';
+
+// JADS Ponto — isolamento multiempresa por claims do Firebase Auth:
+//   tenantId, role ('employee' | 'manager' | 'admin' | 'kiosk'), employeeId, deviceId, superAdmin.
+// Marcações, NSR, biometria e segredos são gravados SOMENTE pelas Cloud Functions (Admin SDK).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function claims() { return request.auth.token; }
+    function inTenant(t) { return signedIn() && claims().tenantId == t; }
+    function role() { return claims().role; }
+    function isAdmin(t) { return inTenant(t) && role() == 'admin'; }
+    function isManager(t) { return inTenant(t) && role() in ['admin', 'manager']; }
+    function isKiosk(t) { return inTenant(t) && role() == 'kiosk'; }
+    function isPerson(t) { return inTenant(t) && role() in ['employee', 'manager', 'admin']; }
+    function myId() { return claims().employeeId; }
+    function ownsDoc(t) { return isPerson(t) && resource.data.employeeId == myId(); }
+    function isSuper() { return signedIn() && claims().superAdmin == true; }
+    function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function isDate(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function isTime(v) { return v is string && v.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'); }
+
+    // Perfil público da empresa (nome + marca) para a tela de login white-label.
+    match /tenantSlugs/{slug} {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /whatsappIndex/{phone} { allow read, write: if false; }
+
+    match /tenants/{t} {
+      allow read: if inTenant(t) || isSuper();
+      allow list: if isSuper();
+      // RH edita marca e configurações; dados fiscais e plano só via plataforma.
+      allow update: if isAdmin(t) && onlyKeys(['brand', 'settings', 'updatedAtMs'])
+        && request.resource.data.settings.timezone is string
+        && request.resource.data.settings.faceMatchThreshold is number
+        && request.resource.data.settings.faceMatchThreshold >= 0.5
+        && request.resource.data.settings.faceMatchThreshold <= 0.95
+        && request.resource.data.brand.appName is string
+        && request.resource.data.brand.appName.size() <= 40;
+
+      match /employees/{e} {
+        allow read: if isManager(t) || (isPerson(t) && myId() == e);
+        // Cadastro/edição via função (cria login, claims e evento do AFD).
+        // O próprio colaborador só pode baixar a flag de troca de senha obrigatória.
+        allow update: if isPerson(t) && myId() == e && onlyKeys(['mustChangePassword'])
+          && request.resource.data.mustChangePassword == false;
+        // RH marca itens do checklist de admissão diretamente.
+        allow update: if isAdmin(t) && onlyKeys(['admissionChecklist', 'updatedAtMs']);
+
+        match /private/{doc} {
+          allow read: if isAdmin(t) || (isPerson(t) && myId() == e);
+          allow write: if false;
+        }
+      }
+
+      match /punches/{p} {
+        // get em documento ainda inexistente é liberado (não vaza nada) para o app poder
+        // escutar o comprovante de uma marcação que ainda está na fila offline.
+        allow get: if isManager(t) || (isPerson(t) && (resource == null || resource.data.employeeId == myId()));
+        allow list: if isManager(t) || ownsDoc(t);
+        allow write: if false;
+      }
+
+      match /punchAdjustments/{a} {
+        allow read: if isManager(t) || ownsDoc(t);
+        allow write: if false;
+      }
+
+      match /adjustmentRequests/{r} {
+        allow read: if isManager(t) || ownsDoc(t);
+        allow create: if isPerson(t)
+          && request.resource.data.employeeId == myId()
+          && request.resource.data.status == 'pending'
+          && request.resource.data.kind in ['include', 'disregard']
+          && isDate(request.resource.data.date)
+          && (request.resource.data.kind == 'disregard' || isTime(request.resource.data.time))
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() >= 5
+          && request.resource.data.reason.size() <= 500
+          && request.resource.data.keys().hasOnly(['employeeId', 'employeeName', 'kind', 'date', 'time', 'punchId', 'reason', 'status', 'createdAtMs']);
+        allow update, delete: if false;
+      }
+
+      match /occurrences/{o} {
+        allow read: if isManager(t) || ownsDoc(t);
+        allow update: if isManager(t) && onlyKeys(['status', 'note', 'resolvedBy', 'resolvedAtMs'])
+          && request.resource.data.status in ['open', 'justified', 'resolved'];
+      }
+
+      match /leaves/{l} {
+        allow read: if isManager(t) || ownsDoc(t);
+        function validLeave() {
+          return request.resource.data.employeeId is string
+            && request.resource.data.type in ['ferias', 'folga', 'atestado', 'afastamento', 'licenca']
+            && request.resource.data.status in ['pending', 'approved', 'rejected']
+            && isDate(request.resource.data.startDate)
+            && isDate(request.resource.data.endDate)
+            && request.resource.data.startDate <= request.resource.data.endDate;
+        }
+        // Colaborador solicita férias/folga; RH lança qualquer tipo e aprova/recusa.
+        allow create: if validLeave() && (
+          isManager(t) || (isPerson(t)
+            && request.resource.data.employeeId == myId()
+            && request.resource.data.status == 'pending'
+            && request.resource.data.type in ['ferias', 'folga']));
+        allow update: if isManager(t) && validLeave();
+        allow delete: if isManager(t) || (ownsDoc(t) && resource.data.status == 'pending');
+      }
+
+      match /payslips/{p} {
+        allow read: if isManager(t) || ownsDoc(t);
+        allow create, delete: if isAdmin(t);
+        // Ciência do colaborador (data de visualização).
+        allow update: if ownsDoc(t) && onlyKeys(['viewedAtMs']);
+      }
+
+      match /locations/{l} {
+        allow read: if inTenant(t);
+        allow write: if isAdmin(t)
+          && request.resource.data.lat is number && request.resource.data.lng is number
+          && request.resource.data.radiusM is number && request.resource.data.radiusM >= 20 && request.resource.data.radiusM <= 5000;
+      }
+
+      match /schedules/{s} {
+        allow read: if inTenant(t);
+        allow write: if isAdmin(t);
+      }
+
+      match /holidays/{h} {
+        allow read: if inTenant(t);
+        allow write: if isAdmin(t);
+      }
+
+      match /devices/{d} {
+        allow read: if isAdmin(t) || (isKiosk(t) && claims().deviceId == d);
+        allow update: if isAdmin(t) && onlyKeys(['name', 'locationId']);
+      }
+
+      match /faceTemplates/{e} {
+        // O quiosque baixa os modelos (vetores numéricos, nunca fotos) para identificar offline.
+        allow read: if isKiosk(t) || (isPerson(t) && myId() == e);
+        allow write: if false;
+      }
+
+      match /timesheetSignatures/{s} {
+        // ID do documento = <employeeId>_<AAAA-MM>
+        allow get: if isManager(t) || (isPerson(t) && s.matches(myId() + '_[0-9]{4}-[0-9]{2}'));
+        allow list: if isManager(t) || ownsDoc(t);
+        allow write: if false;
+      }
+
+      match /auditLog/{x} { allow read: if isAdmin(t); allow write: if false; }
+      match /consentLog/{x} { allow read: if isAdmin(t) || ownsDoc(t); allow write: if false; }
+      match /punchRejections/{x} { allow read: if isManager(t); allow write: if false; }
+      match /afdEvents/{x} { allow read: if isAdmin(t); allow write: if false; }
+      match /counters/{x} { allow read, write: if false; }
+      match /private/{x} { allow read, write: if false; }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+/firebase/hosting/
+/firebase/functions/lib/
+*.log
+.env
+firebase/.firebaserc
+firebase/functions/service-account*.json
+mobile/android/
+mobile/ios/
+admin-web/public/models/*.tflite
+serviceAccount.json
