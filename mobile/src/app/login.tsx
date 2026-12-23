@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Image, KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
 import { Button, Card, Field, Muted, Screen } from '../components/ui';
-import { APP_BRAND } from '../lib/config';
+import { APP_BRAND, FIREBASE_CONFIG } from '../lib/config';
 import { errorMessage } from '../lib/firebase';
 import { useSession, type PublicTenant } from '../lib/session';
 import { useTheme } from '../lib/theme';
@@ -28,7 +28,14 @@ export default function Login() {
   }, [mode]);
 
   useEffect(() => {
-    if (locked) lookupTenant(locked).then(setCompany).catch(() => undefined);
+    if (!locked) return;
+    const projeto = FIREBASE_CONFIG.projectId ?? 'NÃO CONFIGURADO (verifique mobile/.env)';
+    lookupTenant(locked)
+      .then((c) => {
+        setCompany(c);
+        if (!c) setError(`Empresa "${locked}" não encontrada no projeto ${projeto}. Confira o lockedTenantSlug no brand.json e o mobile/.env.`);
+      })
+      .catch((err) => setError(`Não foi possível consultar a empresa "${locked}" no projeto ${projeto}: ${errorMessage(err)}`));
   }, [locked, lookupTenant]);
 
   async function checkCompany() {
@@ -44,8 +51,8 @@ export default function Login() {
 
   async function submit() {
     setError(null);
-    if (!slug || cpf.replace(/\D/g, '').length !== 11 || password.length < 6) {
-      setError('Preencha código da empresa, CPF e senha.');
+    if (!slug || cpf.replace(/\D/g, '').length !== 11 || password.length < 6) {      
+      setError(locked ? 'Preencha o CPF e a senha.' : 'Preencha código da empresa, CPF e senha.');
       return;
     }
     setLoading(true);

@@ -9,7 +9,7 @@
   "backgroundColor": "#F4F7FB",
   "icon": "./assets/icon.png",
   "splashImage": "./assets/splash-icon.png",
-  "lockedTenantSlug": null,
+  "lockedTenantSlug": "555445",
   "supportEmail": "suporte@jads.com.br",
   "privacyPolicyUrl": "https://jads.com.br/ponto/privacidade"
 }
