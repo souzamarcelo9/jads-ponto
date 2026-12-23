@@ -1,0 +1,15 @@
+{
+  "appName": "JADS Ponto",
+  "slug": "jads-ponto",
+  "scheme": "jadsponto",
+  "iosBundleIdentifier": "br.com.jads.ponto",
+  "androidPackage": "br.com.jads.ponto",
+  "primaryColor": "#0B5FFF",
+  "secondaryColor": "#0A1F44",
+  "backgroundColor": "#F4F7FB",
+  "icon": "./assets/icon.png",
+  "splashImage": "./assets/splash-icon.png",
+  "lockedTenantSlug": null,
+  "supportEmail": "suporte@jads.com.br",
+  "privacyPolicyUrl": "https://jads.com.br/ponto/privacidade"
+}
