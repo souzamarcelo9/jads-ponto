@@ -1,0 +1,167 @@
+diff --git a/firebase/functions/test/core.test.ts b/firebase/functions/test/core.test.ts
+index 6e72d6c..b6c2298 100644
+--- a/firebase/functions/test/core.test.ts
++++ b/firebase/functions/test/core.test.ts
+@@ -252,3 +252,24 @@ describe('Relatório de Ocorrências', () => {
+     expect(r.days[1].occurrences.map((o) => o.type)).toContain('SHORT_REST');
+   });
+ });
++
++describe('Portabilidade (Hermes)', () => {
++  it('normalizeSlug remove acentos sem String.normalize', async () => {
++    const { normalizeSlug } = await import('../../../shared/cpf');
++    const original = String.prototype.normalize;
++    // Simula um motor sem normalize
++    (String.prototype as unknown as { normalize?: unknown }).normalize = undefined;
++    try {
++      expect(normalizeSlug('Núcleo Organização Contábil')).toBe('nucleo-organizacao-contabil');
++      expect(normalizeSlug('555444')).toBe('555444');
++    } finally {
++      String.prototype.normalize = original;
++    }
++  });
++  it('UTF-8 próprio equivale ao TextEncoder/TextDecoder', async () => {
++    const { utf8Encode, utf8Decode } = await import('../../../mobile/src/lib/utf8');
++    const s = 'Ponto às 08:00 — São Paulo ✓ 😀';
++    expect(Array.from(utf8Encode(s))).toEqual(Array.from(new TextEncoder().encode(s)));
++    expect(utf8Decode(new TextEncoder().encode(s))).toBe(s);
++  });
++});
+diff --git a/mobile/src/app/login.tsx b/mobile/src/app/login.tsx
+index c062e63..635e874 100644
+--- a/mobile/src/app/login.tsx
++++ b/mobile/src/app/login.tsx
+@@ -53,6 +53,7 @@ export default function Login() {
+       await signIn(slug, cpf, password);
+       router.replace('/');
+     } catch (err) {
++      console.error('[login] falha ao entrar', err); // pilha completa no terminal do Expo
+       setError(errorMessage(err));
+     } finally {
+       setLoading(false);
+diff --git a/mobile/src/lib/kiosk.ts b/mobile/src/lib/kiosk.ts
+index db915bd..0e71184 100644
+--- a/mobile/src/lib/kiosk.ts
++++ b/mobile/src/lib/kiosk.ts
+@@ -5,7 +5,8 @@
+ import { useCallback, useEffect, useState } from 'react';
+ import { hmac } from '@noble/hashes/hmac.js';
+ import { sha256 } from '@noble/hashes/sha2.js';
+-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
++import { bytesToHex } from '@noble/hashes/utils.js';
++import { utf8Encode } from './utf8';
+ import type { HmacFn } from '../../../shared/qr';
+ import type { PunchMethod, TenantBrand, TenantSettings, WorkLocation } from '../../../shared/types';
+ import { call } from './firebase';
+@@ -32,8 +33,8 @@ export interface KioskPack {
+ const PACK_KEY = 'jads_kiosk_pack_v1';
+ const REFRESH_MS = 30 * 60_000;
+ 
+-export const nobleHmac: HmacFn = (key, message) => hmac(sha256, utf8ToBytes(key), utf8ToBytes(message));
+-export const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
++export const nobleHmac: HmacFn = (key, message) => hmac(sha256, utf8Encode(key), utf8Encode(message));
++export const sha256Hex = (s: string) => bytesToHex(sha256(utf8Encode(s)));
+ 
+ export async function refreshPack(): Promise<KioskPack> {
+   const pack = await call<Record<string, never>, KioskPack>('kioskBootstrap', {}, 60_000);
+diff --git a/mobile/src/lib/secureStore.ts b/mobile/src/lib/secureStore.ts
+index dc894e4..e6bb2cc 100644
+--- a/mobile/src/lib/secureStore.ts
++++ b/mobile/src/lib/secureStore.ts
+@@ -8,7 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
+ import * as SecureStore from 'expo-secure-store';
+ import { getRandomBytes } from 'expo-crypto';
+ import { gcm } from '@noble/ciphers/aes.js';
+-import { bytesToHex, bytesToUtf8, hexToBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
++import { bytesToHex, hexToBytes } from '@noble/ciphers/utils.js';
++import { utf8Decode, utf8Encode } from './utf8';
+ 
+ const KEY_NAME = 'jads_storage_key_v1';
+ let keyPromise: Promise<Uint8Array> | null = null;
+@@ -31,7 +32,7 @@ function getKey(): Promise<Uint8Array> {
+ export async function saveEncrypted(name: string, value: unknown): Promise<void> {
+   const key = await getKey();
+   const nonce = getRandomBytes(12);
+-  const ct = gcm(key, nonce).encrypt(utf8ToBytes(JSON.stringify(value)));
++  const ct = gcm(key, nonce).encrypt(utf8Encode(JSON.stringify(value)));
+   await AsyncStorage.setItem(name, `${bytesToHex(nonce)}:${bytesToHex(ct)}`);
+ }
+ 
+@@ -41,7 +42,7 @@ export async function loadEncrypted<T>(name: string): Promise<T | null> {
+   try {
+     const [n, c] = raw.split(':');
+     const pt = gcm(await getKey(), hexToBytes(n)).decrypt(hexToBytes(c));
+-    return JSON.parse(bytesToUtf8(pt)) as T;
++    return JSON.parse(utf8Decode(pt)) as T;
+   } catch {
+     return null; // dado corrompido ou chave trocada (reinstalação)
+   }
+diff --git a/mobile/src/lib/utf8.ts b/mobile/src/lib/utf8.ts
+new file mode 100644
+index 0000000..737f6aa
+--- /dev/null
++++ b/mobile/src/lib/utf8.ts
+@@ -0,0 +1,38 @@
++/**
++ * UTF-8 sem depender de TextEncoder/TextDecoder (nem todo motor Hermes os oferece).
++ */
++export function utf8Encode(str: string): Uint8Array {
++  const out: number[] = [];
++  for (let i = 0; i < str.length; i++) {
++    let c = str.charCodeAt(i);
++    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
++      const next = str.charCodeAt(i + 1);
++      if (next >= 0xdc00 && next <= 0xdfff) {
++        c = 0x10000 + ((c - 0xd800) << 10) + (next - 0xdc00);
++        i++;
++      }
++    }
++    if (c < 0x80) out.push(c);
++    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
++    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
++    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
++  }
++  return new Uint8Array(out);
++}
++
++export function utf8Decode(bytes: Uint8Array): string {
++  let out = '';
++  for (let i = 0; i < bytes.length; ) {
++    const b = bytes[i++];
++    let c: number;
++    if (b < 0x80) c = b;
++    else if (b < 0xe0) c = ((b & 31) << 6) | (bytes[i++] & 63);
++    else if (b < 0xf0) c = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
++    else c = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
++    if (c >= 0x10000) {
++      c -= 0x10000;
++      out += String.fromCharCode(0xd800 + (c >> 10), 0xdc00 + (c & 1023));
++    } else out += String.fromCharCode(c);
++  }
++  return out;
++}
+diff --git a/shared/cpf.ts b/shared/cpf.ts
+index d7e7f70..8db6e6f 100644
+--- a/shared/cpf.ts
++++ b/shared/cpf.ts
+@@ -44,11 +44,17 @@ export function employeeLoginEmail(tenantSlug: string, cpf: string): string {
+   return `${onlyDigits(cpf)}.${tenantSlug.toLowerCase()}@login.jadsponto.app`;
+ }
+ 
++// Sem String.prototype.normalize: indisponível em alguns motores (ex.: Hermes no Android).
++const ACCENTS: Record<string, string> = {
++  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
++  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i', 'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
++  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ç': 'c', 'ñ': 'n',
++};
++
+ export function normalizeSlug(value: string): string {
+-  return value
+-    .normalize('NFD')
+-    .replace(/[̀-ͯ]/g, '')
++  return (value ?? '')
+     .toLowerCase()
++    .replace(/[^\x00-\x7f]/g, (ch) => ACCENTS[ch] ?? '')
+     .replace(/[^a-z0-9]+/g, '-')
+     .replace(/^-+|-+$/g, '')
+     .slice(0, 40);

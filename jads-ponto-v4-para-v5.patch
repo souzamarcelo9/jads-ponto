@@ -1,0 +1,56 @@
+diff --git a/firebase/functions/test/core.test.ts b/firebase/functions/test/core.test.ts
+index b6c2298..ea91dbf 100644
+--- a/firebase/functions/test/core.test.ts
++++ b/firebase/functions/test/core.test.ts
+@@ -262,6 +262,7 @@ describe('Portabilidade (Hermes)', () => {
+     try {
+       expect(normalizeSlug('Núcleo Organização Contábil')).toBe('nucleo-organizacao-contabil');
+       expect(normalizeSlug('555444')).toBe('555444');
++      expect(normalizeSlug(555444 as unknown as string)).toBe('555444'); // número no brand.json
+     } finally {
+       String.prototype.normalize = original;
+     }
+diff --git a/mobile/src/app/login.tsx b/mobile/src/app/login.tsx
+index 635e874..6e0e986 100644
+--- a/mobile/src/app/login.tsx
++++ b/mobile/src/app/login.tsx
+@@ -53,7 +53,7 @@ export default function Login() {
+       await signIn(slug, cpf, password);
+       router.replace('/');
+     } catch (err) {
+-      console.error('[login] falha ao entrar', err); // pilha completa no terminal do Expo
++      console.error('[login] falha ao entrar\n' + ((err as Error)?.stack ?? String(err))); // pilha completa
+       setError(errorMessage(err));
+     } finally {
+       setLoading(false);
+diff --git a/mobile/src/lib/config.ts b/mobile/src/lib/config.ts
+index 7759c57..341611d 100644
+--- a/mobile/src/lib/config.ts
++++ b/mobile/src/lib/config.ts
+@@ -34,6 +34,11 @@ export const APP_BRAND: AppBrand = {
+   privacyPolicyUrl: 'https://jads.com.br/ponto/privacidade',
+   ...(extra.brand ?? {}),
+ };
++// Aceita o código da empresa escrito como número no brand.json (ex.: 555444 sem aspas).
++APP_BRAND.lockedTenantSlug =
++  APP_BRAND.lockedTenantSlug === null || APP_BRAND.lockedTenantSlug === undefined || APP_BRAND.lockedTenantSlug === ''
++    ? null
++    : String(APP_BRAND.lockedTenantSlug);
+ 
+ export const FIREBASE_CONFIG = extra.firebase ?? {};
+ export const USE_EMULATORS = !!extra.useEmulators;
+diff --git a/shared/cpf.ts b/shared/cpf.ts
+index 8db6e6f..a26e7af 100644
+--- a/shared/cpf.ts
++++ b/shared/cpf.ts
+@@ -51,8 +51,8 @@ const ACCENTS: Record<string, string> = {
+   'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ç': 'c', 'ñ': 'n',
+ };
+ 
+-export function normalizeSlug(value: string): string {
+-  return (value ?? '')
++export function normalizeSlug(value: string | number): string {
++  return String(value ?? '')
+     .toLowerCase()
+     .replace(/[^\x00-\x7f]/g, (ch) => ACCENTS[ch] ?? '')
+     .replace(/[^a-z0-9]+/g, '-')

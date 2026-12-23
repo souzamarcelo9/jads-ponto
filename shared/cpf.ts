@@ -44,11 +44,17 @@ export function employeeLoginEmail(tenantSlug: string, cpf: string): string {
   return `${onlyDigits(cpf)}.${tenantSlug.toLowerCase()}@login.jadsponto.app`;
 }
 
-export function normalizeSlug(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+// Sem String.prototype.normalize: indisponível em alguns motores (ex.: Hermes no Android).
+const ACCENTS: Record<string, string> = {
+  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i', 'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u', 'ç': 'c', 'ñ': 'n',
+};
+
+export function normalizeSlug(value: string | number): string {
+  return String(value ?? '')
     .toLowerCase()
+    .replace(/[^\x00-\x7f]/g, (ch) => ACCENTS[ch] ?? '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);

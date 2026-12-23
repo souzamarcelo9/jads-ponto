@@ -252,3 +252,25 @@ describe('Relatório de Ocorrências', () => {
     expect(r.days[1].occurrences.map((o) => o.type)).toContain('SHORT_REST');
   });
 });
+
+describe('Portabilidade (Hermes)', () => {
+  it('normalizeSlug remove acentos sem String.normalize', async () => {
+    const { normalizeSlug } = await import('../../../shared/cpf');
+    const original = String.prototype.normalize;
+    // Simula um motor sem normalize
+    (String.prototype as unknown as { normalize?: unknown }).normalize = undefined;
+    try {
+      expect(normalizeSlug('Núcleo Organização Contábil')).toBe('nucleo-organizacao-contabil');
+      expect(normalizeSlug('555444')).toBe('555444');
+      expect(normalizeSlug(555444 as unknown as string)).toBe('555444'); // número no brand.json
+    } finally {
+      String.prototype.normalize = original;
+    }
+  });
+  it('UTF-8 próprio equivale ao TextEncoder/TextDecoder', async () => {
+    const { utf8Encode, utf8Decode } = await import('../../../mobile/src/lib/utf8');
+    const s = 'Ponto às 08:00 — São Paulo ✓ 😀';
+    expect(Array.from(utf8Encode(s))).toEqual(Array.from(new TextEncoder().encode(s)));
+    expect(utf8Decode(new TextEncoder().encode(s))).toBe(s);
+  });
+});
