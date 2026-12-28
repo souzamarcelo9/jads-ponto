@@ -29,6 +29,7 @@
     "react-dom": "^19.3.0",
     "react-native": "0.88.1",
     "react-native-fast-tflite": "^3.0.1",
+    "react-native-maps": "1.29.11",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-qrcode-svg": "^6.3.57",
     "react-native-safe-area-context": "~5.11.1",

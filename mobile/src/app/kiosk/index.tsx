@@ -12,12 +12,14 @@ import { Button, LiveClock, Muted, SyncStatus } from '../../components/ui';
 import { trustedNow } from '../../lib/clock';
 import { nobleHmac, useKioskPack } from '../../lib/kiosk';
 import { useSession } from '../../lib/session';
+import { useTheme } from '../../lib/theme';
 
 const nowFn = () => trustedNow().ms;
 
 export default function KioskHome() {
   const { pack, error, loading, refresh } = useKioskPack();
   const { signOut } = useSession();
+  const t = useTheme();
   const { width, height } = useWindowDimensions();
   const landscape = width > height;
   const [win, setWin] = useState(currentWindow(nowFn()));
@@ -30,8 +32,8 @@ export default function KioskHome() {
   if (loading && !pack) return <ActivityIndicator style={{ flex: 1 }} size="large" />;
   if (!pack) {
     return (
-      <SafeAreaView style={{ flex: 1, padding: 24, justifyContent: 'center', gap: 12 }}>
-        <Text style={{ fontSize: 20, fontWeight: '700' }}>Não foi possível carregar o quiosque</Text>
+      <SafeAreaView style={{ flex: 1, padding: 24, justifyContent: 'center', gap: 12, backgroundColor: t.background }}>
+        <Text style={{ fontSize: 20, fontWeight: '700', color: t.text }}>Não foi possível carregar o quiosque</Text>
         <Muted>{error ?? 'Conecte-se à internet para a primeira configuração.'}</Muted>
         <Button title="Tentar novamente" onPress={refresh} />
         <Button title="Desativar este quiosque" variant="ghost" onPress={() => signOut().then(() => router.replace('/login'))} />
@@ -53,7 +55,7 @@ export default function KioskHome() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#F4F7FB' }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.background }}>
       <View style={{ flex: 1, padding: 24, gap: 20, flexDirection: landscape ? 'row' : 'column' }}>
         <View style={{ flex: 1, justifyContent: 'center', gap: 20 }}>
           <View style={{ alignItems: 'center', gap: 4 }}>

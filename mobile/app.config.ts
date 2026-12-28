@@ -27,7 +27,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   version: '1.0.0',
   orientation: 'default',
   icon: asset(brand.icon),
-  userInterfaceStyle: 'light',
+  userInterfaceStyle: 'automatic', // necessário para o modo escuro
   ios: {
     bundleIdentifier: brand.iosBundleIdentifier,
     supportsTablet: true,
@@ -59,6 +59,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     ['react-native-fast-tflite', { enableCoreMLDelegate: false }],
+    // Mapa da confirmação do ponto. No Expo Go funciona sem chave; em builds próprios do
+    // Android é obrigatória uma chave do "Maps SDK for Android" (Google Cloud).
+    ['react-native-maps', { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_ANDROID_API_KEY ?? '' }],
   ],
   experiments: { typedRoutes: false },
   extra: {
@@ -74,6 +77,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     useEmulators: process.env.EXPO_PUBLIC_USE_EMULATORS === '1',
     emulatorHost: process.env.EXPO_PUBLIC_EMULATOR_HOST ?? '10.0.2.2',
-    eas: { projectId: process.env.EAS_PROJECT_ID },
+    eas: { projectId: process.env.EAS_PROJECT_ID ?? 'ca589b15-8715-43af-866f-02e1cd949f58' },
   },
 });

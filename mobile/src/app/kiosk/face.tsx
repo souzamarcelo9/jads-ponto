@@ -7,12 +7,14 @@ import { FACE_MODEL_VERSION } from '../../lib/face/faceService';
 import { bestMatch } from '../../lib/face/math';
 import { markPunched, recentlyPunched, useKioskPack } from '../../lib/kiosk';
 import { registerPunch } from '../../lib/punch';
+import { useTheme } from '../../lib/theme';
 
 /** Identificação 1:N offline: compara o rosto com os modelos baixados para este quiosque. */
 export default function KioskFace() {
   const { pack } = useKioskPack(false);
   const [outcome, setOutcome] = useState<KioskOutcome | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const t = useTheme();
 
   useEffect(() => {
     const id = setTimeout(() => router.back(), 90_000);
@@ -61,7 +63,7 @@ export default function KioskFace() {
     );
   }
   return (
-    <SafeAreaView style={{ flex: 1, padding: 20, backgroundColor: '#F4F7FB' }}>
+    <SafeAreaView style={{ flex: 1, padding: 20, backgroundColor: t.background }}>
       <FaceCapture key={attempt} mode="verify" autoCapture onResult={onResult} onCancel={() => router.back()} />
     </SafeAreaView>
   );

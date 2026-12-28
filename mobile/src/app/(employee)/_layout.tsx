@@ -10,7 +10,15 @@ export default function EmployeeLayout() {
   const { mode, initializing } = useSession();
   if (!initializing && mode !== 'employee') return <Redirect href="/" />;
   return (
-    <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: t.primary }}>
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: t.primary,
+        tabBarInactiveTintColor: t.muted,
+        tabBarStyle: { backgroundColor: t.card, borderTopColor: t.border },
+        sceneStyle: { backgroundColor: t.background },
+      }}
+    >
       <Tabs.Screen name="index" options={{ title: 'Ponto', tabBarIcon: icon('⏱') }} />
       <Tabs.Screen name="history" options={{ title: 'Marcações', tabBarIcon: icon('🗒') }} />
       <Tabs.Screen name="requests" options={{ title: 'Solicitações', tabBarIcon: icon('✉') }} />

@@ -1,0 +1,189 @@
+diff --git a/mobile/src/components/PunchConfirmSheet.tsx b/mobile/src/components/PunchConfirmSheet.tsx
+index 42832df..c76b9c1 100644
+--- a/mobile/src/components/PunchConfirmSheet.tsx
++++ b/mobile/src/components/PunchConfirmSheet.tsx
+@@ -3,14 +3,14 @@
+  * a precisão do GPS e a cerca do local de trabalho antes de o colaborador confirmar.
+  */
+ import { useEffect, useRef, useState } from 'react';
+-import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
++import { ActivityIndicator, Linking, Modal, Pressable, Text, View } from 'react-native';
+ import MapView, { Circle, Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+ import { Platform } from 'react-native';
+ import { useSafeAreaInsets } from 'react-native-safe-area-context';
+ import { matchGeofence } from '../../../shared/geo';
+ import type { Employee, TenantSettings, WorkLocation } from '../../../shared/types';
+ import { trustedNow } from '../lib/clock';
+-import { getPunchLocation, type PunchLocation } from '../lib/punch';
++import { askToEnableLocation, locateForPunch, LOCATION_PROBLEM_MESSAGE, type LocationProblem, type PunchLocation } from '../lib/punch';
+ import { DARK_MAP_STYLE, useTheme } from '../lib/theme';
+ import { Button } from './ui';
+ 
+@@ -36,6 +36,8 @@ export function PunchConfirmSheet({
+   const map = useRef<MapView>(null);
+   const [loading, setLoading] = useState(true);
+   const [location, setLocation] = useState<PunchLocation | null>(null);
++  const [problem, setProblem] = useState<LocationProblem | null>(null);
++  const attempt = useRef(0);
+   const [now, setNow] = useState(trustedNow().ms);
+ 
+   const allowed = (employee.locationIds?.length ? locations.filter((l) => employee.locationIds.includes(l.id)) : locations).filter(
+@@ -43,16 +45,32 @@ export function PunchConfirmSheet({
+   );
+ 
+   async function locate() {
++    const my = ++attempt.current;
+     setLoading(true);
+-    const loc = await getPunchLocation();
+-    setLocation(loc);
+-    setLoading(false);
+-    const center = loc ?? allowed[0];
+-    if (center) map.current?.animateToRegion({ latitude: center.lat, longitude: center.lng, latitudeDelta: DELTA, longitudeDelta: DELTA }, 400);
++    setProblem(null);
++    try {
++      const r = await locateForPunch();
++      if (my !== attempt.current) return; // uma busca mais nova já começou
++      setLocation(r.location);
++      setProblem(r.problem);
++      const center = r.location ?? allowed[0];
++      if (center) map.current?.animateToRegion({ latitude: center.lat, longitude: center.lng, latitudeDelta: DELTA, longitudeDelta: DELTA }, 400);
++    } finally {
++      if (my === attempt.current) setLoading(false);
++    }
++  }
++
++  async function fixProblem() {
++    if (problem === 'SERVICES_OFF' && (await askToEnableLocation())) return locate();
++    if (problem === 'PERMISSION_BLOCKED') return Linking.openSettings();
++    return locate();
+   }
+ 
+   useEffect(() => {
+-    if (!visible) return;
++    if (!visible) {
++      attempt.current++; // cancela busca em andamento ao fechar
++      return;
++    }
+     setLocation(null);
+     void locate();
+     const id = setInterval(() => setNow(trustedNow().ms), 1000);
+@@ -66,7 +84,11 @@ export function PunchConfirmSheet({
+ 
+   let status: { text: string; color: string };
+   if (loading) status = { text: 'Obtendo sua localização…', color: t.muted };
+-  else if (!location) status = { text: 'Localização indisponível. Ative o GPS e a permissão de localização.', color: t.warning };
++  else if (!location)
++    status = {
++      text: `${LOCATION_PROBLEM_MESSAGE[problem ?? 'ERROR']}${settings.requireGeofence ? '' : ' Você pode registrar mesmo assim; o RH verá a marcação sem localização.'}`,
++      color: settings.requireGeofence ? t.danger : t.warning,
++    };
+   else if (!fence) status = { text: `Localização obtida (precisão de ${Math.round(location.accuracy ?? 0)} m).`, color: t.success };
+   else if (fence.inside) status = { text: `Você está em ${fenceLoc?.name ?? 'local permitido'} (precisão de ${Math.round(location.accuracy ?? 0)} m).`, color: t.success };
+   else status = { text: `Você está a ${fence.distanceM} m de ${fenceLoc?.name ?? 'local permitido'}.`, color: settings.requireGeofence ? t.danger : t.warning };
+@@ -149,6 +171,13 @@ export function PunchConfirmSheet({
+ 
+           <View style={{ paddingHorizontal: 24, paddingTop: 14, gap: 12 }}>
+             <Text style={{ color: status.color, fontSize: 14, fontWeight: '600' }}>{status.text}</Text>
++            {!loading && !location ? (
++              <Button
++                title={problem === 'SERVICES_OFF' ? 'Ativar localização' : problem === 'PERMISSION_BLOCKED' ? 'Abrir configurações' : 'Tentar de novo'}
++                variant="secondary"
++                onPress={fixProblem}
++              />
++            ) : null}
+             <Button title="Registrar ponto" big disabled={loading || blocked} onPress={() => onConfirm(location)} />
+             <Button title="Descartar" variant="ghost" onPress={onCancel} />
+           </View>
+diff --git a/mobile/src/lib/punch.ts b/mobile/src/lib/punch.ts
+index 9a31f33..78ccb6b 100644
+--- a/mobile/src/lib/punch.ts
++++ b/mobile/src/lib/punch.ts
+@@ -10,27 +10,71 @@ import { getDeviceId } from './secureStore';
+ 
+ export type PunchLocation = NonNullable<PunchInput['location']>;
+ 
+-/** Localização no momento da marcação (nunca em segundo plano). */
++export type LocationProblem = 'PERMISSION_DENIED' | 'PERMISSION_BLOCKED' | 'SERVICES_OFF' | 'TIMEOUT' | 'ERROR';
++
++export const LOCATION_PROBLEM_MESSAGE: Record<LocationProblem, string> = {
++  PERMISSION_DENIED: 'Permissão de localização negada. Toque em "Tentar de novo" e permita o acesso.',
++  PERMISSION_BLOCKED: 'A localização está bloqueada para este app. Libere em Configurações > Apps > Permissões > Localização.',
++  SERVICES_OFF: 'A localização (GPS) do celular está desligada.',
++  TIMEOUT: 'O GPS não respondeu a tempo. Vá para perto de uma janela ou área aberta e tente de novo.',
++  ERROR: 'Não foi possível obter a localização.',
++};
++
++const toLoc = (p: Location.LocationObject): PunchLocation => ({
++  lat: p.coords.latitude,
++  lng: p.coords.longitude,
++  accuracy: p.coords.accuracy ?? null,
++  mocked: !!p.mocked,
++});
++
++function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | 'TIMEOUT'> {
++  return Promise.race([promise, new Promise<'TIMEOUT'>((resolve) => setTimeout(() => resolve('TIMEOUT'), ms))]);
++}
++
++/**
++ * Localização no momento da marcação (nunca em segundo plano), com o motivo quando falha.
++ * Nunca fica pendurada: sempre resolve em até ~timeoutMs + 3 s.
++ */
++export async function locateForPunch(
++  timeoutMs = 12_000,
++): Promise<{ location: PunchLocation; problem: null } | { location: null; problem: LocationProblem }> {
++  try {
++    let perm = await Location.getForegroundPermissionsAsync();
++    if (perm.status !== 'granted' && perm.canAskAgain) perm = await Location.requestForegroundPermissionsAsync();
++    if (perm.status !== 'granted') return { location: null, problem: perm.canAskAgain ? 'PERMISSION_DENIED' : 'PERMISSION_BLOCKED' };
++
++    if (!(await Location.hasServicesEnabledAsync())) return { location: null, problem: 'SERVICES_OFF' };
++
++    const fresh = await withTimeout(
++      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null),
++      timeoutMs,
++    );
++    if (fresh && fresh !== 'TIMEOUT') return { location: toLoc(fresh), problem: null };
++
++    const last = await withTimeout(
++      Location.getLastKnownPositionAsync({ maxAge: 3 * 60_000, requiredAccuracy: 200 }).catch(() => null),
++      3000,
++    );
++    if (last && last !== 'TIMEOUT') return { location: toLoc(last), problem: null };
++    return { location: null, problem: fresh === 'TIMEOUT' ? 'TIMEOUT' : 'ERROR' };
++  } catch {
++    return { location: null, problem: 'ERROR' };
++  }
++}
++
++/** Atalho usado pelo QR e pelo facial: só a localização (ou null). */
+ export async function getPunchLocation(timeoutMs = 12_000): Promise<PunchLocation | null> {
+-  const perm = await Location.requestForegroundPermissionsAsync();
+-  if (perm.status !== 'granted') return null;
+-  const toLoc = (p: Location.LocationObject): PunchLocation => ({
+-    lat: p.coords.latitude,
+-    lng: p.coords.longitude,
+-    accuracy: p.coords.accuracy ?? null,
+-    mocked: !!p.mocked,
+-  });
++  return (await locateForPunch(timeoutMs)).location;
++}
++
++/** Android: abre o diálogo do sistema para ligar a localização. */
++export async function askToEnableLocation(): Promise<boolean> {
+   try {
+-    const pos = await Promise.race([
+-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+-      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+-    ]);
+-    if (pos) return toLoc(pos);
++    await Location.enableNetworkProviderAsync();
++    return await Location.hasServicesEnabledAsync();
+   } catch {
+-    // segue para a última posição conhecida
++    return false;
+   }
+-  const last = await Location.getLastKnownPositionAsync({ maxAge: 3 * 60_000, requiredAccuracy: 200 });
+-  return last ? toLoc(last) : null;
+ }
+ 
+ export async function deviceInfo(): Promise<PunchInput['device']> {

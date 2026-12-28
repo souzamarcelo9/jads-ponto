@@ -124,7 +124,7 @@ export default function Requests() {
   return (
     <Screen>
       <Title>Solicitações</Title>
-      <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 12, padding: 4 }}>
+      <View style={{ flexDirection: 'row', backgroundColor: t.segmentBg, borderRadius: 12, padding: 4 }}>
         <Seg value="adjust" label="Ajuste de ponto" active={tab === 'adjust'} onPress={() => setTab('adjust')} />
         {tenant.settings.features.leaves ? <Seg value="leave" label="Férias e folgas" active={tab === 'leave'} onPress={() => setTab('leave')} /> : null}
       </View>

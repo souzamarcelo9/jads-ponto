@@ -1,11 +1,11 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Image, Text, View } from 'react-native';
-import { matchGeofence } from '../../../../shared/geo';
+import { Image, Text, View } from 'react-native';
 import { Badge, Button, Card, LiveClock, Muted, Screen, SyncStatus } from '../../components/ui';
 import { ResultCard } from '../../components/ResultCard';
+import { PunchConfirmSheet } from '../../components/PunchConfirmSheet';
 import { trustedNow } from '../../lib/clock';
-import { getPunchLocation, registerPunch, type RegisterResult } from '../../lib/punch';
+import { registerPunch, type PunchLocation, type RegisterResult } from '../../lib/punch';
 import { getReceipts, type Receipt } from '../../lib/queue';
 import { useSession } from '../../lib/session';
 import { useTheme } from '../../lib/theme';
@@ -19,6 +19,7 @@ export default function PunchScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<RegisterResult | null>(null);
   const [today, setToday] = useState<Receipt[]>([]);
+  const [confirming, setConfirming] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -34,33 +35,17 @@ export default function PunchScreen() {
   const f = tenant.settings.features;
   const allowed = (m: string) => !employee.allowedMethods?.length || employee.allowedMethods.includes(m as never);
 
-  async function punchGps() {
-    if (!employee || !tenant) return;
-    const when = fmt(trustedNow().ms);
-    const go = await new Promise<boolean>((resolve) =>
-      Alert.alert('Registrar ponto', `Confirmar marcação às ${when}?`, [
-        { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Registrar', onPress: () => resolve(true) },
-      ]),
-    );
-    if (!go) return;
+  /** Abre o painel com o mapa; o horário da marcação é o do momento da confirmação. */
+  function punchGps() {
     setResult(null);
-    setBusy('Obtendo localização…');
+    setConfirming(true);
+  }
+
+  async function confirmPunch(location: PunchLocation | null) {
+    if (!employee) return;
+    setConfirming(false);
+    setBusy('Registrando…');
     try {
-      const location = await getPunchLocation();
-      if (tenant.settings.requireGeofence) {
-        if (!location) {
-          Alert.alert('Localização necessária', 'Ative a localização do aparelho para registrar o ponto.');
-          return;
-        }
-        const allowedLocs = employee.locationIds?.length ? locations.filter((l) => employee.locationIds.includes(l.id)) : locations;
-        const fence = matchGeofence(location, allowedLocs);
-        if (!fence.inside) {
-          Alert.alert('Fora do local de trabalho', `Você está a ${fence.distanceM} m do local permitido. Aproxime-se ou use o QR Code do local.`);
-          return;
-        }
-      }
-      setBusy('Registrando…');
       setResult(await registerPunch({ employeeId: employee.id, employeeName: employee.name, method: 'app_gps', location }));
     } finally {
       setBusy(null);
@@ -94,6 +79,15 @@ export default function PunchScreen() {
       ) : null}
 
       {result ? <ResultCard result={result} /> : null}
+
+      <PunchConfirmSheet
+        visible={confirming}
+        employee={employee}
+        settings={tenant.settings}
+        locations={locations}
+        onCancel={() => setConfirming(false)}
+        onConfirm={confirmPunch}
+      />
 
       <Card>
         <Text style={{ fontWeight: '700', color: t.text }}>Marcações de hoje</Text>

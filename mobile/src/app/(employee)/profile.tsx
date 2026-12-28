@@ -1,16 +1,17 @@
 import { router } from 'expo-router';
-import { Alert, Text } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 import { maskCpf } from '../../../../shared/cpf';
 import { Button, Card, Muted, Screen, Title } from '../../components/ui';
 import { APP_BRAND, APP_VERSION } from '../../lib/config';
 import { call, errorMessage } from '../../lib/firebase';
 import { useSession } from '../../lib/session';
-import { useTheme } from '../../lib/theme';
+import { useTheme, useThemePref, type ThemePref } from '../../lib/theme';
 import { removeEncrypted } from '../../lib/secureStore';
 import { usePendingCount } from '../../lib/queue';
 
 export default function Profile() {
   const t = useTheme();
+  const { pref, setPref } = useThemePref();
   const { employee, tenant, signOut, refreshProfile } = useSession();
   const pending = usePendingCount();
   if (!employee || !tenant) return null;
@@ -53,6 +54,30 @@ export default function Profile() {
         <Text style={{ color: t.text }}>CPF: {maskCpf(employee.cpf)}</Text>
         {employee.position ? <Text style={{ color: t.text }}>Cargo: {employee.position}</Text> : null}
         {employee.department ? <Text style={{ color: t.text }}>Setor: {employee.department}</Text> : null}
+      </Card>
+
+      <Card>
+        <Text style={{ fontWeight: '700', color: t.text }}>Aparência</Text>
+        <View style={{ flexDirection: 'row', backgroundColor: t.segmentBg, borderRadius: 12, padding: 4 }}>
+          {(
+            [
+              ['system', 'Automático'],
+              ['light', 'Claro'],
+              ['dark', 'Escuro'],
+            ] as [ThemePref, string][]
+          ).map(([value, label]) => (
+            <Pressable
+              key={value}
+              onPress={() => setPref(value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: pref === value }}
+              style={{ flex: 1, padding: 10, borderRadius: 10, backgroundColor: pref === value ? t.primary : 'transparent' }}
+            >
+              <Text style={{ textAlign: 'center', fontWeight: '700', color: pref === value ? t.onPrimary : t.text }}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Muted>Automático segue o tema claro/escuro do celular.</Muted>
       </Card>
 
       {f.kiosk && f.qr ? <Button title="Meu crachá QR" icon="▦" variant="secondary" onPress={() => router.push('/badge')} /> : null}

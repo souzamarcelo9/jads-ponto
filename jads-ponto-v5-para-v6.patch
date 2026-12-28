@@ -1,0 +1,636 @@
+diff --git a/mobile/.env.example b/mobile/.env.example
+index a1555fa..1e5f13e 100644
+--- a/mobile/.env.example
++++ b/mobile/.env.example
+@@ -8,3 +8,5 @@ EXPO_PUBLIC_FIREBASE_APP_ID=
+ # 1 = usar emuladores locais (firebase emulators:start)
+ EXPO_PUBLIC_USE_EMULATORS=0
+ EXPO_PUBLIC_EMULATOR_HOST=10.0.2.2
++# Chave do Google "Maps SDK for Android" — obrigatória só em builds próprios (EAS), não no Expo Go
++GOOGLE_MAPS_ANDROID_API_KEY=
+diff --git a/mobile/app.config.ts b/mobile/app.config.ts
+index 4c15b7d..f168f33 100644
+--- a/mobile/app.config.ts
++++ b/mobile/app.config.ts
+@@ -27,7 +27,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
+   version: '1.0.0',
+   orientation: 'default',
+   icon: asset(brand.icon),
+-  userInterfaceStyle: 'light',
++  userInterfaceStyle: 'automatic', // necessário para o modo escuro
+   ios: {
+     bundleIdentifier: brand.iosBundleIdentifier,
+     supportsTablet: true,
+@@ -59,6 +59,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
+       },
+     ],
+     ['react-native-fast-tflite', { enableCoreMLDelegate: false }],
++    // Mapa da confirmação do ponto. No Expo Go funciona sem chave; em builds próprios do
++    // Android é obrigatória uma chave do "Maps SDK for Android" (Google Cloud).
++    ['react-native-maps', { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_ANDROID_API_KEY ?? '' }],
+   ],
+   experiments: { typedRoutes: false },
+   extra: {
+diff --git a/mobile/src/app/(employee)/_layout.tsx b/mobile/src/app/(employee)/_layout.tsx
+index a9496c4..88e3543 100644
+--- a/mobile/src/app/(employee)/_layout.tsx
++++ b/mobile/src/app/(employee)/_layout.tsx
+@@ -10,7 +10,15 @@ export default function EmployeeLayout() {
+   const { mode, initializing } = useSession();
+   if (!initializing && mode !== 'employee') return <Redirect href="/" />;
+   return (
+-    <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: t.primary }}>
++    <Tabs
++      screenOptions={{
++        headerShown: false,
++        tabBarActiveTintColor: t.primary,
++        tabBarInactiveTintColor: t.muted,
++        tabBarStyle: { backgroundColor: t.card, borderTopColor: t.border },
++        sceneStyle: { backgroundColor: t.background },
++      }}
++    >
+       <Tabs.Screen name="index" options={{ title: 'Ponto', tabBarIcon: icon('⏱') }} />
+       <Tabs.Screen name="history" options={{ title: 'Marcações', tabBarIcon: icon('🗒') }} />
+       <Tabs.Screen name="requests" options={{ title: 'Solicitações', tabBarIcon: icon('✉') }} />
+diff --git a/mobile/src/app/(employee)/index.tsx b/mobile/src/app/(employee)/index.tsx
+index 93fc27b..b2d02f9 100644
+--- a/mobile/src/app/(employee)/index.tsx
++++ b/mobile/src/app/(employee)/index.tsx
+@@ -1,11 +1,11 @@
+ import { router, useFocusEffect } from 'expo-router';
+ import { useCallback, useState } from 'react';
+-import { Alert, Image, Text, View } from 'react-native';
+-import { matchGeofence } from '../../../../shared/geo';
++import { Image, Text, View } from 'react-native';
+ import { Badge, Button, Card, LiveClock, Muted, Screen, SyncStatus } from '../../components/ui';
+ import { ResultCard } from '../../components/ResultCard';
++import { PunchConfirmSheet } from '../../components/PunchConfirmSheet';
+ import { trustedNow } from '../../lib/clock';
+-import { getPunchLocation, registerPunch, type RegisterResult } from '../../lib/punch';
++import { registerPunch, type PunchLocation, type RegisterResult } from '../../lib/punch';
+ import { getReceipts, type Receipt } from '../../lib/queue';
+ import { useSession } from '../../lib/session';
+ import { useTheme } from '../../lib/theme';
+@@ -19,6 +19,7 @@ export default function PunchScreen() {
+   const [busy, setBusy] = useState<string | null>(null);
+   const [result, setResult] = useState<RegisterResult | null>(null);
+   const [today, setToday] = useState<Receipt[]>([]);
++  const [confirming, setConfirming] = useState(false);
+ 
+   useFocusEffect(
+     useCallback(() => {
+@@ -34,33 +35,17 @@ export default function PunchScreen() {
+   const f = tenant.settings.features;
+   const allowed = (m: string) => !employee.allowedMethods?.length || employee.allowedMethods.includes(m as never);
+ 
+-  async function punchGps() {
+-    if (!employee || !tenant) return;
+-    const when = fmt(trustedNow().ms);
+-    const go = await new Promise<boolean>((resolve) =>
+-      Alert.alert('Registrar ponto', `Confirmar marcação às ${when}?`, [
+-        { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+-        { text: 'Registrar', onPress: () => resolve(true) },
+-      ]),
+-    );
+-    if (!go) return;
++  /** Abre o painel com o mapa; o horário da marcação é o do momento da confirmação. */
++  function punchGps() {
+     setResult(null);
+-    setBusy('Obtendo localização…');
++    setConfirming(true);
++  }
++
++  async function confirmPunch(location: PunchLocation | null) {
++    if (!employee) return;
++    setConfirming(false);
++    setBusy('Registrando…');
+     try {
+-      const location = await getPunchLocation();
+-      if (tenant.settings.requireGeofence) {
+-        if (!location) {
+-          Alert.alert('Localização necessária', 'Ative a localização do aparelho para registrar o ponto.');
+-          return;
+-        }
+-        const allowedLocs = employee.locationIds?.length ? locations.filter((l) => employee.locationIds.includes(l.id)) : locations;
+-        const fence = matchGeofence(location, allowedLocs);
+-        if (!fence.inside) {
+-          Alert.alert('Fora do local de trabalho', `Você está a ${fence.distanceM} m do local permitido. Aproxime-se ou use o QR Code do local.`);
+-          return;
+-        }
+-      }
+-      setBusy('Registrando…');
+       setResult(await registerPunch({ employeeId: employee.id, employeeName: employee.name, method: 'app_gps', location }));
+     } finally {
+       setBusy(null);
+@@ -95,6 +80,15 @@ export default function PunchScreen() {
+ 
+       {result ? <ResultCard result={result} /> : null}
+ 
++      <PunchConfirmSheet
++        visible={confirming}
++        employee={employee}
++        settings={tenant.settings}
++        locations={locations}
++        onCancel={() => setConfirming(false)}
++        onConfirm={confirmPunch}
++      />
++
+       <Card>
+         <Text style={{ fontWeight: '700', color: t.text }}>Marcações de hoje</Text>
+         {today.length ? (
+diff --git a/mobile/src/app/(employee)/profile.tsx b/mobile/src/app/(employee)/profile.tsx
+index f9a6b8a..5516f07 100644
+--- a/mobile/src/app/(employee)/profile.tsx
++++ b/mobile/src/app/(employee)/profile.tsx
+@@ -1,16 +1,17 @@
+ import { router } from 'expo-router';
+-import { Alert, Text } from 'react-native';
++import { Alert, Pressable, Text, View } from 'react-native';
+ import { maskCpf } from '../../../../shared/cpf';
+ import { Button, Card, Muted, Screen, Title } from '../../components/ui';
+ import { APP_BRAND, APP_VERSION } from '../../lib/config';
+ import { call, errorMessage } from '../../lib/firebase';
+ import { useSession } from '../../lib/session';
+-import { useTheme } from '../../lib/theme';
++import { useTheme, useThemePref, type ThemePref } from '../../lib/theme';
+ import { removeEncrypted } from '../../lib/secureStore';
+ import { usePendingCount } from '../../lib/queue';
+ 
+ export default function Profile() {
+   const t = useTheme();
++  const { pref, setPref } = useThemePref();
+   const { employee, tenant, signOut, refreshProfile } = useSession();
+   const pending = usePendingCount();
+   if (!employee || !tenant) return null;
+@@ -55,6 +56,30 @@ export default function Profile() {
+         {employee.department ? <Text style={{ color: t.text }}>Setor: {employee.department}</Text> : null}
+       </Card>
+ 
++      <Card>
++        <Text style={{ fontWeight: '700', color: t.text }}>Aparência</Text>
++        <View style={{ flexDirection: 'row', backgroundColor: t.segmentBg, borderRadius: 12, padding: 4 }}>
++          {(
++            [
++              ['system', 'Automático'],
++              ['light', 'Claro'],
++              ['dark', 'Escuro'],
++            ] as [ThemePref, string][]
++          ).map(([value, label]) => (
++            <Pressable
++              key={value}
++              onPress={() => setPref(value)}
++              accessibilityRole="button"
++              accessibilityState={{ selected: pref === value }}
++              style={{ flex: 1, padding: 10, borderRadius: 10, backgroundColor: pref === value ? t.primary : 'transparent' }}
++            >
++              <Text style={{ textAlign: 'center', fontWeight: '700', color: pref === value ? t.onPrimary : t.text }}>{label}</Text>
++            </Pressable>
++          ))}
++        </View>
++        <Muted>Automático segue o tema claro/escuro do celular.</Muted>
++      </Card>
++
+       {f.kiosk && f.qr ? <Button title="Meu crachá QR" icon="▦" variant="secondary" onPress={() => router.push('/badge')} /> : null}
+       <Button title="Meu espelho de ponto" icon="🗓" variant="secondary" onPress={() => router.push('/timesheet')} />
+       {f.payslips ? <Button title="Meus holerites" icon="💵" variant="secondary" onPress={() => router.push('/payslips')} /> : null}
+diff --git a/mobile/src/app/(employee)/requests.tsx b/mobile/src/app/(employee)/requests.tsx
+index 25be7bd..4907821 100644
+--- a/mobile/src/app/(employee)/requests.tsx
++++ b/mobile/src/app/(employee)/requests.tsx
+@@ -124,7 +124,7 @@ export default function Requests() {
+   return (
+     <Screen>
+       <Title>Solicitações</Title>
+-      <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 12, padding: 4 }}>
++      <View style={{ flexDirection: 'row', backgroundColor: t.segmentBg, borderRadius: 12, padding: 4 }}>
+         <Seg value="adjust" label="Ajuste de ponto" active={tab === 'adjust'} onPress={() => setTab('adjust')} />
+         {tenant.settings.features.leaves ? <Seg value="leave" label="Férias e folgas" active={tab === 'leave'} onPress={() => setTab('leave')} /> : null}
+       </View>
+diff --git a/mobile/src/app/_layout.tsx b/mobile/src/app/_layout.tsx
+index 89c5a56..caed333 100644
+--- a/mobile/src/app/_layout.tsx
++++ b/mobile/src/app/_layout.tsx
+@@ -2,19 +2,31 @@ import { Stack } from 'expo-router';
+ import { StatusBar } from 'expo-status-bar';
+ import { SafeAreaProvider } from 'react-native-safe-area-context';
+ import { SessionProvider } from '../lib/session';
++import { ThemePrefProvider, useTheme } from '../lib/theme';
++
++function ThemedStack() {
++  const t = useTheme();
++  return (
++    <>
++      <StatusBar style={t.dark ? 'light' : 'dark'} />
++      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.background } }}>
++        <Stack.Screen name="scan-qr" options={{ presentation: 'fullScreenModal' }} />
++        <Stack.Screen name="face-punch" options={{ presentation: 'modal' }} />
++        <Stack.Screen name="face-enroll" options={{ presentation: 'modal' }} />
++        <Stack.Screen name="receipt/[id]" options={{ presentation: 'modal' }} />
++      </Stack>
++    </>
++  );
++}
+ 
+ export default function RootLayout() {
+   return (
+     <SafeAreaProvider>
+-      <SessionProvider>
+-        <StatusBar style="dark" />
+-        <Stack screenOptions={{ headerShown: false }}>
+-          <Stack.Screen name="scan-qr" options={{ presentation: 'fullScreenModal' }} />
+-          <Stack.Screen name="face-punch" options={{ presentation: 'modal' }} />
+-          <Stack.Screen name="face-enroll" options={{ presentation: 'modal' }} />
+-          <Stack.Screen name="receipt/[id]" options={{ presentation: 'modal' }} />
+-        </Stack>
+-      </SessionProvider>
++      <ThemePrefProvider>
++        <SessionProvider>
++          <ThemedStack />
++        </SessionProvider>
++      </ThemePrefProvider>
+     </SafeAreaProvider>
+   );
+ }
+diff --git a/mobile/src/app/kiosk/face.tsx b/mobile/src/app/kiosk/face.tsx
+index 14c0b13..6ef36cb 100644
+--- a/mobile/src/app/kiosk/face.tsx
++++ b/mobile/src/app/kiosk/face.tsx
+@@ -7,12 +7,14 @@ import { FACE_MODEL_VERSION } from '../../lib/face/faceService';
+ import { bestMatch } from '../../lib/face/math';
+ import { markPunched, recentlyPunched, useKioskPack } from '../../lib/kiosk';
+ import { registerPunch } from '../../lib/punch';
++import { useTheme } from '../../lib/theme';
+ 
+ /** Identificação 1:N offline: compara o rosto com os modelos baixados para este quiosque. */
+ export default function KioskFace() {
+   const { pack } = useKioskPack(false);
+   const [outcome, setOutcome] = useState<KioskOutcome | null>(null);
+   const [attempt, setAttempt] = useState(0);
++  const t = useTheme();
+ 
+   useEffect(() => {
+     const id = setTimeout(() => router.back(), 90_000);
+@@ -61,7 +63,7 @@ export default function KioskFace() {
+     );
+   }
+   return (
+-    <SafeAreaView style={{ flex: 1, padding: 20, backgroundColor: '#F4F7FB' }}>
++    <SafeAreaView style={{ flex: 1, padding: 20, backgroundColor: t.background }}>
+       <FaceCapture key={attempt} mode="verify" autoCapture onResult={onResult} onCancel={() => router.back()} />
+     </SafeAreaView>
+   );
+diff --git a/mobile/src/app/kiosk/index.tsx b/mobile/src/app/kiosk/index.tsx
+index 011e9d6..2ca6654 100644
+--- a/mobile/src/app/kiosk/index.tsx
++++ b/mobile/src/app/kiosk/index.tsx
+@@ -12,12 +12,14 @@ import { Button, LiveClock, Muted, SyncStatus } from '../../components/ui';
+ import { trustedNow } from '../../lib/clock';
+ import { nobleHmac, useKioskPack } from '../../lib/kiosk';
+ import { useSession } from '../../lib/session';
++import { useTheme } from '../../lib/theme';
+ 
+ const nowFn = () => trustedNow().ms;
+ 
+ export default function KioskHome() {
+   const { pack, error, loading, refresh } = useKioskPack();
+   const { signOut } = useSession();
++  const t = useTheme();
+   const { width, height } = useWindowDimensions();
+   const landscape = width > height;
+   const [win, setWin] = useState(currentWindow(nowFn()));
+@@ -30,8 +32,8 @@ export default function KioskHome() {
+   if (loading && !pack) return <ActivityIndicator style={{ flex: 1 }} size="large" />;
+   if (!pack) {
+     return (
+-      <SafeAreaView style={{ flex: 1, padding: 24, justifyContent: 'center', gap: 12 }}>
+-        <Text style={{ fontSize: 20, fontWeight: '700' }}>Não foi possível carregar o quiosque</Text>
++      <SafeAreaView style={{ flex: 1, padding: 24, justifyContent: 'center', gap: 12, backgroundColor: t.background }}>
++        <Text style={{ fontSize: 20, fontWeight: '700', color: t.text }}>Não foi possível carregar o quiosque</Text>
+         <Muted>{error ?? 'Conecte-se à internet para a primeira configuração.'}</Muted>
+         <Button title="Tentar novamente" onPress={refresh} />
+         <Button title="Desativar este quiosque" variant="ghost" onPress={() => signOut().then(() => router.replace('/login'))} />
+@@ -53,7 +55,7 @@ export default function KioskHome() {
+   }
+ 
+   return (
+-    <SafeAreaView style={{ flex: 1, backgroundColor: '#F4F7FB' }}>
++    <SafeAreaView style={{ flex: 1, backgroundColor: t.background }}>
+       <View style={{ flex: 1, padding: 24, gap: 20, flexDirection: landscape ? 'row' : 'column' }}>
+         <View style={{ flex: 1, justifyContent: 'center', gap: 20 }}>
+           <View style={{ alignItems: 'center', gap: 4 }}>
+diff --git a/mobile/src/components/PunchConfirmSheet.tsx b/mobile/src/components/PunchConfirmSheet.tsx
+new file mode 100644
+index 0000000..42832df
+--- /dev/null
++++ b/mobile/src/components/PunchConfirmSheet.tsx
+@@ -0,0 +1,159 @@
++/**
++ * Painel de confirmação do ponto com mapa: mostra onde o ponto será registrado,
++ * a precisão do GPS e a cerca do local de trabalho antes de o colaborador confirmar.
++ */
++import { useEffect, useRef, useState } from 'react';
++import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
++import MapView, { Circle, Marker, PROVIDER_GOOGLE } from 'react-native-maps';
++import { Platform } from 'react-native';
++import { useSafeAreaInsets } from 'react-native-safe-area-context';
++import { matchGeofence } from '../../../shared/geo';
++import type { Employee, TenantSettings, WorkLocation } from '../../../shared/types';
++import { trustedNow } from '../lib/clock';
++import { getPunchLocation, type PunchLocation } from '../lib/punch';
++import { DARK_MAP_STYLE, useTheme } from '../lib/theme';
++import { Button } from './ui';
++
++const DELTA = 0.004; // ~400 m de altura de mapa
++
++export function PunchConfirmSheet({
++  visible,
++  employee,
++  settings,
++  locations,
++  onCancel,
++  onConfirm,
++}: {
++  visible: boolean;
++  employee: Employee;
++  settings: TenantSettings;
++  locations: WorkLocation[];
++  onCancel: () => void;
++  onConfirm: (location: PunchLocation | null) => void;
++}) {
++  const t = useTheme();
++  const insets = useSafeAreaInsets();
++  const map = useRef<MapView>(null);
++  const [loading, setLoading] = useState(true);
++  const [location, setLocation] = useState<PunchLocation | null>(null);
++  const [now, setNow] = useState(trustedNow().ms);
++
++  const allowed = (employee.locationIds?.length ? locations.filter((l) => employee.locationIds.includes(l.id)) : locations).filter(
++    (l) => l.active !== false,
++  );
++
++  async function locate() {
++    setLoading(true);
++    const loc = await getPunchLocation();
++    setLocation(loc);
++    setLoading(false);
++    const center = loc ?? allowed[0];
++    if (center) map.current?.animateToRegion({ latitude: center.lat, longitude: center.lng, latitudeDelta: DELTA, longitudeDelta: DELTA }, 400);
++  }
++
++  useEffect(() => {
++    if (!visible) return;
++    setLocation(null);
++    void locate();
++    const id = setInterval(() => setNow(trustedNow().ms), 1000);
++    return () => clearInterval(id);
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [visible]);
++
++  const fence = location && allowed.length ? matchGeofence(location, allowed) : null;
++  const fenceLoc = fence?.locationId ? allowed.find((l) => l.id === fence.locationId) : null;
++  const blocked = settings.requireGeofence && (!location || (fence !== null && !fence.inside));
++
++  let status: { text: string; color: string };
++  if (loading) status = { text: 'Obtendo sua localização…', color: t.muted };
++  else if (!location) status = { text: 'Localização indisponível. Ative o GPS e a permissão de localização.', color: t.warning };
++  else if (!fence) status = { text: `Localização obtida (precisão de ${Math.round(location.accuracy ?? 0)} m).`, color: t.success };
++  else if (fence.inside) status = { text: `Você está em ${fenceLoc?.name ?? 'local permitido'} (precisão de ${Math.round(location.accuracy ?? 0)} m).`, color: t.success };
++  else status = { text: `Você está a ${fence.distanceM} m de ${fenceLoc?.name ?? 'local permitido'}.`, color: settings.requireGeofence ? t.danger : t.warning };
++
++  const center = location ?? allowed[0] ?? { lat: -23.55, lng: -46.63 };
++  const time = new Date(now).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
++
++  return (
++    <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
++      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
++        <Pressable style={{ flex: 1 }} onPress={onCancel} accessibilityLabel="Fechar" />
++        <View
++          style={{
++            backgroundColor: t.card,
++            borderTopLeftRadius: 28,
++            borderTopRightRadius: 28,
++            paddingBottom: insets.bottom + 16,
++            overflow: 'hidden',
++          }}
++        >
++          <View style={{ alignItems: 'center', paddingTop: 12 }}>
++            <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: t.border }} />
++          </View>
++          <View style={{ paddingHorizontal: 24, paddingTop: 18, paddingBottom: 14, gap: 6 }}>
++            <Text style={{ fontSize: 22, fontWeight: '800', color: t.text }}>Registrar ponto?</Text>
++            <Text style={{ fontSize: 15, color: t.muted }}>O ponto será registrado na localização mostrada no mapa abaixo.</Text>
++            <Text style={{ fontSize: 30, fontWeight: '800', color: t.text, fontVariant: ['tabular-nums'], marginTop: 4 }}>{time}</Text>
++          </View>
++
++          <View style={{ height: 300 }}>
++            <MapView
++              ref={map}
++              style={{ flex: 1 }}
++              provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
++              initialRegion={{ latitude: center.lat, longitude: center.lng, latitudeDelta: DELTA, longitudeDelta: DELTA }}
++              customMapStyle={t.dark ? DARK_MAP_STYLE : []}
++              userInterfaceStyle={t.dark ? 'dark' : 'light'}
++              toolbarEnabled={false}
++              showsCompass={false}
++              rotateEnabled={false}
++              pitchEnabled={false}
++            >
++              {allowed.map((l) => (
++                <Circle
++                  key={l.id}
++                  center={{ latitude: l.lat, longitude: l.lng }}
++                  radius={l.radiusM}
++                  strokeColor={`${t.success}CC`}
++                  fillColor={`${t.success}22`}
++                  strokeWidth={2}
++                />
++              ))}
++              {location ? (
++                <>
++                  <Circle
++                    center={{ latitude: location.lat, longitude: location.lng }}
++                    radius={Math.max(location.accuracy ?? 15, 15)}
++                    strokeColor="#3B82F655"
++                    fillColor="#3B82F633"
++                  />
++                  <Marker coordinate={{ latitude: location.lat, longitude: location.lng }} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
++                    <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#3B82F6', borderWidth: 3, borderColor: '#FFFFFF' }} />
++                  </Marker>
++                </>
++              ) : null}
++            </MapView>
++            {loading ? (
++              <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
++                <ActivityIndicator size="large" color={t.primary} />
++              </View>
++            ) : null}
++            <Pressable
++              onPress={locate}
++              accessibilityLabel="Atualizar localização"
++              style={{ position: 'absolute', top: 12, right: 12, width: 44, height: 44, borderRadius: 8, backgroundColor: t.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: t.border }}
++            >
++              <Text style={{ fontSize: 22, color: t.text }}>◎</Text>
++            </Pressable>
++          </View>
++
++          <View style={{ paddingHorizontal: 24, paddingTop: 14, gap: 12 }}>
++            <Text style={{ color: status.color, fontSize: 14, fontWeight: '600' }}>{status.text}</Text>
++            <Button title="Registrar ponto" big disabled={loading || blocked} onPress={() => onConfirm(location)} />
++            <Button title="Descartar" variant="ghost" onPress={onCancel} />
++          </View>
++        </View>
++      </View>
++    </Modal>
++  );
++}
+diff --git a/mobile/src/components/ui.tsx b/mobile/src/components/ui.tsx
+index 71cc61f..bbf6715 100644
+--- a/mobile/src/components/ui.tsx
++++ b/mobile/src/components/ui.tsx
+@@ -91,9 +91,9 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
+     <View style={{ gap: 6 }}>
+       <Text style={{ fontSize: 13, color: t.muted, fontWeight: '600' }}>{label}</Text>
+       <TextInput
+-        placeholderTextColor="#94A3B8"
++        placeholderTextColor={t.placeholder}
+         {...props}
+-        style={{ borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: 14, fontSize: 16, backgroundColor: '#fff', color: t.text }}
++        style={{ borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: 14, fontSize: 16, backgroundColor: t.inputBg, color: t.text }}
+       />
+     </View>
+   );
+diff --git a/mobile/src/lib/theme.ts b/mobile/src/lib/theme.ts
+index 488930c..d5af57c 100644
+--- a/mobile/src/lib/theme.ts
++++ b/mobile/src/lib/theme.ts
+@@ -1,7 +1,17 @@
++/**
++ * Tema do app: cores da marca (build + empresa) e aparência clara/escura.
++ * A preferência (Automático / Claro / Escuro) fica salva no aparelho.
++ */
++import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
++import { useColorScheme } from 'react-native';
++import AsyncStorage from '@react-native-async-storage/async-storage';
+ import { APP_BRAND } from './config';
+ import { useSession } from './session';
+ 
++export type ThemePref = 'system' | 'light' | 'dark';
++
+ export interface Theme {
++  dark: boolean;
+   primary: string;
+   secondary: string;
+   background: string;
+@@ -9,6 +19,9 @@ export interface Theme {
+   text: string;
+   muted: string;
+   border: string;
++  inputBg: string;
++  placeholder: string;
++  segmentBg: string;
+   success: string;
+   warning: string;
+   danger: string;
+@@ -17,27 +30,96 @@ export interface Theme {
+   logoUrl: string | null;
+ }
+ 
+-const base = {
++const LIGHT = {
++  background: APP_BRAND.backgroundColor,
+   card: '#FFFFFF',
+   text: '#0F172A',
+   muted: '#64748B',
+   border: '#E2E8F0',
++  inputBg: '#FFFFFF',
++  placeholder: '#94A3B8',
++  segmentBg: '#E2E8F0',
+   success: '#16A34A',
+   warning: '#D97706',
+   danger: '#DC2626',
+-  onPrimary: '#FFFFFF',
+ };
+ 
+-/** Cores do app (build) sobrescritas pela marca da empresa (Firebase), se houver. */
++const DARK = {
++  background: '#0B1220',
++  card: '#131C2E',
++  text: '#E5E7EB',
++  muted: '#94A3B8',
++  border: '#24324D',
++  inputBg: '#0F172A',
++  placeholder: '#64748B',
++  segmentBg: '#1E293B',
++  success: '#22C55E',
++  warning: '#F59E0B',
++  danger: '#F87171',
++};
++
++const PREF_KEY = 'jads_theme_pref';
++
++interface PrefValue {
++  pref: ThemePref;
++  setPref: (p: ThemePref) => void;
++}
++
++const PrefContext = createContext<PrefValue>({ pref: 'system', setPref: () => undefined });
++
++export function ThemePrefProvider({ children }: { children: ReactNode }) {
++  const [pref, setPrefState] = useState<ThemePref>('system');
++
++  useEffect(() => {
++    AsyncStorage.getItem(PREF_KEY)
++      .then((v) => {
++        if (v === 'light' || v === 'dark' || v === 'system') setPrefState(v);
++      })
++      .catch(() => undefined);
++  }, []);
++
++  const setPref = useCallback((p: ThemePref) => {
++    setPrefState(p);
++    void AsyncStorage.setItem(PREF_KEY, p);
++  }, []);
++
++  const value = useMemo(() => ({ pref, setPref }), [pref, setPref]);
++  return createElement(PrefContext.Provider, { value }, children);
++}
++
++export function useThemePref(): PrefValue {
++  return useContext(PrefContext);
++}
++
++/** Cores do app (build) sobrescritas pela marca da empresa (Firebase), em modo claro ou escuro. */
+ export function useTheme(): Theme {
+   const { tenant } = useSession();
++  const { pref } = useThemePref();
++  const system = useColorScheme();
++  const dark = pref === 'dark' || (pref === 'system' && system === 'dark');
+   const b = tenant?.brand;
+   return {
+-    ...base,
++    ...(dark ? DARK : LIGHT),
++    dark,
+     primary: b?.primaryColor || APP_BRAND.primaryColor,
+-    secondary: b?.secondaryColor || APP_BRAND.secondaryColor,
+-    background: APP_BRAND.backgroundColor,
++    secondary: dark ? '#1E3A8A' : b?.secondaryColor || APP_BRAND.secondaryColor,
++    onPrimary: '#FFFFFF',
+     appName: APP_BRAND.lockedTenantSlug ? APP_BRAND.appName : b?.appName || APP_BRAND.appName,
+     logoUrl: b?.logoUrl ?? null,
+   };
+ }
++
++/** Estilo escuro do Google Maps (Android). No iOS o mapa usa `userInterfaceStyle`. */
++export const DARK_MAP_STYLE = [
++  { elementType: 'geometry', stylers: [{ color: '#1d2c4d' }] },
++  { elementType: 'labels.text.fill', stylers: [{ color: '#8ec3b9' }] },
++  { elementType: 'labels.text.stroke', stylers: [{ color: '#1a3646' }] },
++  { featureType: 'administrative', elementType: 'geometry', stylers: [{ visibility: 'off' }] },
++  { featureType: 'poi', stylers: [{ visibility: 'off' }] },
++  { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#2a4573' }] },
++  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#304a7d' }] },
++  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#98a5be' }] },
++  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#2c6675' }] },
++  { featureType: 'transit', stylers: [{ visibility: 'off' }] },
++  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0e1626' }] },
++];

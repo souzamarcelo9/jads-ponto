@@ -91,9 +91,9 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
     <View style={{ gap: 6 }}>
       <Text style={{ fontSize: 13, color: t.muted, fontWeight: '600' }}>{label}</Text>
       <TextInput
-        placeholderTextColor="#94A3B8"
+        placeholderTextColor={t.placeholder}
         {...props}
-        style={{ borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: 14, fontSize: 16, backgroundColor: '#fff', color: t.text }}
+        style={{ borderWidth: 1, borderColor: t.border, borderRadius: 12, padding: 14, fontSize: 16, backgroundColor: t.inputBg, color: t.text }}
       />
     </View>
   );
