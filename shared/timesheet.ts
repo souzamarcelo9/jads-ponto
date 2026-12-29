@@ -105,7 +105,11 @@ export function assignWorkdays(
   return out;
 }
 
-export function applyAdjustments(byDay: Map<string, DayPunch[]>, adjustments: PunchAdjustment[]): void {
+export function applyAdjustments(
+  byDay: Map<string, DayPunch[]>,
+  adjustments: PunchAdjustment[],
+  schedule?: Schedule | null,
+): void {
   const disregarded = new Set(adjustments.filter((a) => a.kind === 'disregard' && a.punchId).map((a) => a.punchId!));
   for (const [date, list] of byDay) {
     byDay.set(
@@ -115,13 +119,24 @@ export function applyAdjustments(byDay: Map<string, DayPunch[]>, adjustments: Pu
   }
   for (const a of adjustments) {
     if (a.kind !== 'include' || !a.time) continue;
-    const list = byDay.get(a.date) ?? [];
+    let date = a.date;
     let minutes = toMinutes(a.time);
-    // Inclusão na madrugada após a última marcação do dia → pertence ao turno noturno.
-    if (list.length && minutes < list[0].minutes && list[list.length - 1].minutes > 1080) minutes += 1440;
+    // Inclusão na madrugada que fecha um turno noturno iniciado no dia anterior → pertence ao dia anterior
+    // (mesma regra das marcações em assignWorkdays).
+    const prev = addDays(a.date, -1);
+    const overnight = hasOvernight(expectedIntervals(schedule, prev));
+    if (overnight && minutes <= toMinutes(overnight.end) + 240) {
+      date = prev;
+      minutes += 1440;
+    } else {
+      const sameDay = byDay.get(a.date) ?? [];
+      // Sem escala noturna: inclusão de madrugada após uma noite trabalhada no mesmo dia.
+      if (sameDay.length && minutes < sameDay[0].minutes && sameDay[sameDay.length - 1].minutes > 1080) minutes += 1440;
+    }
+    const list = byDay.get(date) ?? [];
     list.push({ id: `adj:${a.id}`, time: a.time, minutes, flags: [], source: 'adjustment' });
     list.sort((x, y) => x.minutes - y.minutes);
-    byDay.set(a.date, list);
+    byDay.set(date, list);
   }
 }
 
@@ -168,7 +183,7 @@ export function computeTimesheet(input: TimesheetInput): { days: DaySummary[]; t
   const { employeeId, schedule, today } = input;
   const tolerance = schedule?.toleranceMinutes ?? DEFAULT_TOLERANCE;
   const byDay = assignWorkdays(input.punches, schedule);
-  applyAdjustments(byDay, input.adjustments);
+  applyAdjustments(byDay, input.adjustments, schedule);
 
   const days: DaySummary[] = [];
   const totals: TimesheetTotals = {

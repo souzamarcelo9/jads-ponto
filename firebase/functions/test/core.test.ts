@@ -239,6 +239,20 @@ describe('Relatório de Ocorrências', () => {
     expect(r.days[1].occurrences).toEqual([]); // dia de folga da escala
   });
 
+  it('turno noturno montado por ajustes (saída na madrugada do dia seguinte)', () => {
+    const night: Schedule = { id: 'n', name: '12x36 noturno', kind: 'cycle', toleranceMinutes: 10, cycle: { startDate: '2026-12-07', pattern: [[{ start: '19:00', end: '07:00' }], []] } };
+    const adj = (id: string, date: string, time: string) => ({ id, employeeId: 'E1', kind: 'include' as const, date, time, reason: 'ajuste', requestId: null, approvedBy: 'rh', approvedAtMs: 0 });
+    const r = computeTimesheet({
+      employeeId: 'E1', dates: ['2026-12-07', '2026-12-08'], schedule: night, punches: [], leaves: [], holidays: new Set(), today: '2026-12-10',
+      adjustments: [adj('a1', '2026-12-07', '19:00'), adj('a2', '2026-12-08', '07:00')],
+    });
+    expect(r.days[0].workedMinutes).toBe(720);
+    // Sem marcação ímpar: a saída das 07:00 fecha o turno do dia anterior.
+    expect(r.days[0].occurrences.map((o) => o.type)).toEqual(['SHORT_BREAK']); // 12h sem intervalo registrado
+    expect(r.days[1].punches).toHaveLength(0);
+    expect(r.days[1].occurrences).toEqual([]);
+  });
+
   it('hora extra acima de 2h, intervalo curto e interjornada', () => {
     const r = computeTimesheet({
       employeeId: 'E1', dates: ['2026-12-07', '2026-12-08'], schedule, adjustments: [], leaves: [], holidays: new Set(), today: '2026-12-10',

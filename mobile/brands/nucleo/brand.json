@@ -1,0 +1,16 @@
+{
+  "appName": "Núcleo Ponto",
+  "slug": "nucleo-ponto",
+  "scheme": "nucleoponto",
+  "iosBundleIdentifier": "br.com.jads.ponto.nucleo",
+  "androidPackage": "br.com.jads.ponto.nucleo",
+  "primaryColor": "#1F7E80",
+  "secondaryColor": "#0F4746",
+  "backgroundColor": "#F7F7F7",
+  "icon": "./brands/nucleo/icon.png",
+  "adaptiveIcon": "./brands/nucleo/adaptive-icon.png",
+  "splashImage": "./brands/nucleo/splash-icon.png",
+  "lockedTenantSlug": "555445",
+  "supportEmail": "suporte@jads.com.br",
+  "privacyPolicyUrl": "https://jads.com.br/ponto/privacidade"
+}

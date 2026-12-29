@@ -1,24 +1,51 @@
 {
-  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
   "build": {
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "env": { "BRAND": "jads" }
+      "env": {
+        "BRAND": "jads"
+      }
     },
     "preview": {
       "distribution": "internal",
-      "android": { "buildType": "apk" },
-      "env": { "BRAND": "jads" }
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "BRAND": "jads"
+      }
     },
     "production": {
       "autoIncrement": true,
-      "env": { "BRAND": "jads" }
+      "env": {
+        "BRAND": "jads"
+      }
     },
     "production-acme": {
       "extends": "production",
-      "env": { "BRAND": "acme" }
+      "env": {
+        "BRAND": "acme"
+      }
+    },
+    "production-nucleo": {
+      "extends": "production",
+      "env": {
+        "BRAND": "nucleo"
+      }
+    },
+    "preview-nucleo": {
+      "extends": "preview",
+      "env": {
+        "BRAND": "nucleo"
+      }
     }
   },
-  "submit": { "production": {} }
+  "submit": {
+    "production": {}
+  }
 }

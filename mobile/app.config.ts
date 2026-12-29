@@ -35,7 +35,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: brand.androidPackage,
-    adaptiveIcon: { backgroundColor: brand.backgroundColor, foregroundImage: './assets/android-icon-foreground.png' },
+    adaptiveIcon: {
+      backgroundColor: brand.backgroundColor,
+      foregroundImage: brand.adaptiveIcon ? asset(brand.adaptiveIcon) : './assets/android-icon-foreground.png',
+    },
     permissions: ['CAMERA', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'],
     blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.ACCESS_BACKGROUND_LOCATION'],
   },
@@ -77,6 +80,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     useEmulators: process.env.EXPO_PUBLIC_USE_EMULATORS === '1',
     emulatorHost: process.env.EXPO_PUBLIC_EMULATOR_HOST ?? '10.0.2.2',
-    eas: { projectId: process.env.EAS_PROJECT_ID ?? 'ca589b15-8715-43af-866f-02e1cd949f58' },
+    eas: { projectId: process.env.EAS_PROJECT_ID },
   },
 });

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Image, KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
 import { Button, Card, Field, Muted, Screen } from '../components/ui';
 import { APP_BRAND, FIREBASE_CONFIG } from '../lib/config';
+import { BRAND_ASSETS } from '../brand/assets';
 import { errorMessage } from '../lib/firebase';
 import { useSession, type PublicTenant } from '../lib/session';
 import { useTheme } from '../lib/theme';
@@ -51,7 +52,7 @@ export default function Login() {
 
   async function submit() {
     setError(null);
-    if (!slug || cpf.replace(/\D/g, '').length !== 11 || password.length < 6) {      
+    if (!slug || cpf.replace(/\D/g, '').length !== 11 || password.length < 6) {
       setError(locked ? 'Preencha o CPF e a senha.' : 'Preencha código da empresa, CPF e senha.');
       return;
     }
@@ -60,8 +61,7 @@ export default function Login() {
       await signIn(slug, cpf, password);
       router.replace('/');
     } catch (err) {
-      //console.error('[login] falha ao entrar', err); // pilha completa no terminal do Expo
-      console.error('[login] falha ao entrar\n' + ((err as Error)?.stack ?? String(err)));
+      console.error('[login] falha ao entrar\n' + ((err as Error)?.stack ?? String(err))); // pilha completa
       setError(errorMessage(err));
     } finally {
       setLoading(false);
@@ -72,6 +72,16 @@ export default function Login() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Screen>
+        {BRAND_ASSETS.loginLogo ? (
+          // App com marca própria do cliente: logo empacotado no app (aparece na hora, mesmo offline).
+          <View style={{ alignItems: 'center', marginTop: 32, gap: 10 }}>
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 20, paddingVertical: 18, paddingHorizontal: 22, borderWidth: t.dark ? 0 : 1, borderColor: t.border }}>
+              <Image source={BRAND_ASSETS.loginLogo} style={{ width: 250, height: 250 * (299 / 839) }} resizeMode="contain" accessibilityLabel={APP_BRAND.appName} />
+            </View>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: t.text }}>{APP_BRAND.appName}</Text>
+            <Muted>Registro de ponto eletrônico</Muted>
+          </View>
+        ) : (
         <View style={{ alignItems: 'center', marginTop: 32, gap: 8 }}>
           {company?.brand?.logoUrl ? (
             <Image source={{ uri: company.brand.logoUrl }} style={{ width: 120, height: 60, resizeMode: 'contain' }} />
@@ -83,6 +93,7 @@ export default function Login() {
           <Text style={{ fontSize: 26, fontWeight: '800', color: t.text }}>{company?.brand?.appName ?? APP_BRAND.appName}</Text>
           {company ? <Muted>{company.name}</Muted> : <Muted>Registro de ponto eletrônico</Muted>}
         </View>
+        )}
 
         <Card>
           {!locked ? (

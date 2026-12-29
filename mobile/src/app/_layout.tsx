@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider } from '../lib/session';
 import { ThemePrefProvider, useTheme } from '../lib/theme';
+import { BrandIntro } from '../components/BrandIntro';
 
 function ThemedStack() {
   const t = useTheme();
@@ -25,6 +26,7 @@ export default function RootLayout() {
       <ThemePrefProvider>
         <SessionProvider>
           <ThemedStack />
+          <BrandIntro />
         </SessionProvider>
       </ThemePrefProvider>
     </SafeAreaProvider>
